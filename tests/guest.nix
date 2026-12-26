@@ -27,6 +27,15 @@ in
     ]
     // {
       uplinks = builtins.mapAttrs (_: u: removeAttrs u [ "source" ]) r.uplinks;
+      # Replay the inventory, never production providers or their credentials.
+      dashboard =
+        if r.dashboard == null then
+          null
+        else
+          r.dashboard
+          // {
+            devices = builtins.mapAttrs (_: device: device // { poll = null; }) r.dashboard.devices;
+          };
       inherit macAddresses;
     };
   # Put LAN first so only the production .link files can name the NICs.

@@ -99,7 +99,36 @@ If both links fail, local DNS, DHCP and management stay available. The first wor
 - [DHCP and DNS](modules/services.nix): Kea handles leases and reservations. Unbound serves local records, split DNS and blocklists with exceptions. It uses DNS over TLS upstream and plain DNS on the LAN.
 - [Traffic shaping](modules/sqm.nix): Set `sqm` per uplink to limit bufferbloat with CAKE. Leave it unset on LTE to shape only fiber.
 - [Inspection](modules/inspection.nix): Suricata defaults to `off`. Use `alert` to observe traffic or `block` with `rulesFile` and `inspectSids` to drop selected matches. If Suricata stops, nftables still enforces the firewall rules.
-- [Dashboard](modules/dashboard.nix): Set `dashboard.domain`, point `dashboard.basicAuthFile` at a dedicated htpasswd file under `/run`, and configure ACME DNS-01. Traefik serves authenticated HTTPS on the management LAN. The dashboard shows 15 minutes of traffic history, WAN health, services, forwards, reservations, leases and alerts.
+
+### Dashboard
+
+Set `my.router.dashboard.domain`, point `basicAuthFile` at a dedicated htpasswd file under `/run`, and configure ACME DNS-01. [Traefik](modules/dashboard.nix) serves authenticated HTTPS on the management LAN.
+
+**Overview** shows WAN health, CPU, memory and up to 15 minutes of traffic. Search **Devices** for infrastructure or **Clients** for endpoints. Select a row to trace its path in **Topology**. **Services** covers DNS and DHCP. **Security** shows firewall counters, port forwards and inspection alerts.
+
+In **Topology**, drag to move and use the wheel or pinch to zoom at the pointer. Arrow keys or WASD pan, `+` and `-` zoom, `F` fits the map, `0` restores 100% and `/` searches. On busy networks the map opens with infrastructure only. Toggle **Clients** or search for an endpoint to see its path.
+
+Follow each wire from the port above to the port below. The map shows link speed and state beside the wire. Select a port to highlight its peer and inspect counters and mapped devices. Up and Down describe the port, not device power.
+
+Arrows show measured traffic toward devices (↓) and toward the router or WAN (↑). **Live** uses one-second router samples. Polled ports show an average over the displayed interval when byte counters are available. Packet counts and radio totals aren't estimates of client throughput.
+
+Visible dashboard tabs share one polling cycle per device. Hiding the last tab pauses device queries. Returning triggers a refresh. Router history continues even when nobody is watching.
+
+The DHCP table shows **Active** leases by default. Select **Past** to see up to 256 recently ended leases or **All** to search both lists. History comes from local Kea records, not a permanent archive. Past leases don't add devices to the map.
+
+For automatic links, [configure a device plugin](device-plugins.md) for each managed switch or access point. The map uses Wi-Fi associations and learned MAC addresses to place clients. Select a device to see its ports, VLANs and counters. You can also declare known links by hand:
+
+```nix
+{
+  my.router.dashboard.devices = {
+    core = { kind = "switch"; zone = "lan"; label = "Core switch"; };
+    office = { kind = "access-point"; zone = "lan"; parent = "core"; port = "8"; };
+    printer = { zone = "lan"; parent = "office"; mac = "02:00:00:00:00:aa"; };
+  };
+}
+```
+
+Use `switch`, `router`, `access-point` or `device` (default). An explicit `parent` in the same zone takes precedence over discovery. Unresolved devices stay under their LAN. Match by `mac`, `ip` or both. The map doesn't configure DHCP, DNS or firewall rules.
 
 ## Deployment
 
@@ -146,6 +175,7 @@ I was using OPNsense CE, but I was never the fan of its UI and settings. Now cho
 - [VyManager](https://github.com/Community-VyProjects/VyManager) and [budimanjojo/vyos-config](https://github.com/budimanjojo/vyos-config) showed two ways to manage VyOS. The latter's migration note got me thinking about access to replacement images years later.
 - [wrtix](https://github.com/DictXiong/wrtix), [dewclaw](https://github.com/MakiseKurisu/dewclaw) and [openwrt-nix](https://github.com/lonerOrz/openwrt-nix) took different approaches to managing OpenWrt from Nix. I was interested in how they handled deleted settings and rollback after losing SSH.
 - On NixOS, I looked at [stepbrobd/router](https://github.com/stepbrobd/router) for VM tests, [LunNova's router](https://github.com/LunNova/nixos-configs/blob/dev/hosts/router/default.nix) for a working host configuration, [NixRTR/nixos-router](https://github.com/NixRTR/nixos-router) for the dashboard and [chayleaf/nixos-router](https://github.com/chayleaf/nixos-router) for network definitions and validation.
+- Good inspiration for a dashboard is also [homelable](https://github.com/pouzor/homelable).
 
 ## License
 

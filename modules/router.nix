@@ -98,6 +98,67 @@ let
       dhcp = defaulted (types.nullOr dhcp) null;
     };
   };
+  displayText =
+    max:
+    types.strMatching "[^[:space:][:cntrl:]]([^[:cntrl:]]{0,${toString (max - 2)}}[^[:space:][:cntrl:]])?";
+  noTraversal = path: builtins.match ".*/[.][.]?(/.*)?" path == null;
+  devicePoll = types.submodule {
+    options = {
+      command = mkOption {
+        type = types.nonEmptyListOf types.str;
+        apply =
+          command:
+          let
+            exe = builtins.head command;
+          in
+          assert lib.assertMsg (
+            builtins.match "${builtins.storeDir}/[0-9abcdfghijklmnpqrsvwxyz]{32}-[a-zA-Z0-9+._?=-]+(/[^/[:cntrl:]]+)*" exe
+            != null
+            && noTraversal exe
+          ) "router: a poll command must start with an absolute Nix store executable.";
+          command;
+        description = ''
+          Read-only provider executable and non-secret arguments. The device IPv4
+          address is appended. Print one JSON report to stdout on success.
+        '';
+      };
+      credentialFile = mkOption {
+        type = types.nullOr (
+          types.addCheck (types.strMatching "/run/([a-zA-Z0-9._-]+/)*[a-zA-Z0-9._-]+") noTraversal
+        );
+        default = null;
+        description = "Runtime secret file supplied to the provider as $CREDENTIALS_DIRECTORY/login.";
+      };
+      interval = mkOption {
+        type = types.ints.between 5 3600;
+        default = 120;
+        description = "Seconds between device samples while the dashboard is visible.";
+      };
+    };
+  };
+  dashboardDevice = types.submodule {
+    options = {
+      kind = defaulted (types.enum [
+        "switch"
+        "router"
+        "access-point"
+        "device"
+      ]) "device";
+      zone = required (types.enum (builtins.attrNames r.zones));
+      parent = defaulted (types.nullOr (types.strMatching label)) null;
+      port = defaulted (types.nullOr (displayText 32)) null;
+      ip = defaulted (types.nullOr ip) null;
+      mac = defaulted (types.nullOr mac) null;
+      label = defaulted (types.nullOr (displayText 80)) null;
+      management = defaulted (types.nullOr (
+        types.enum [
+          "http"
+          "https"
+        ]
+      )) null;
+      poll = defaulted (types.nullOr devicePoll) null;
+    };
+  };
 in
 {
   imports = [
@@ -109,6 +170,7 @@ in
     ./ha.nix
     ./inspection.nix
     ./dashboard.nix
+    ./providers.nix
   ];
 
   options.my.router = {
@@ -214,6 +276,23 @@ in
             description = "Shared HTTPS name that follows the management VIP. Use the same name on both nodes.";
           };
           port = defaulted forwardPort 443;
+          devices = mkOption {
+            type = types.attrsOf dashboardDevice;
+            apply =
+              devices:
+              assert lib.assertMsg (builtins.all (key: builtins.match label key != null) (
+                builtins.attrNames devices
+              )) "router: dashboard device keys must be lowercase DNS labels.";
+              devices;
+            default = { };
+            description = ''
+              Dashboard-only topology keyed by stable lowercase DNS labels. A device
+              attaches to its zone unless parent names another device in that zone.
+              Port describes the connection on the parent. IP and MAC identify
+              clients without changing DHCP or DNS. An IP is required for polling
+              or a management link (http or https).
+            '';
+          };
           basicAuthFile = mkOption {
             type = types.strMatching "/run/[a-zA-Z0-9._/-]+";
             description = "Runtime path to a dedicated htpasswd file readable by Traefik, never a hash in the Nix store.";

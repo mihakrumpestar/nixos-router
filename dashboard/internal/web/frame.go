@@ -18,6 +18,7 @@ type frame struct {
 
 type server struct {
 	path    string
+	viewers viewerDemand
 	mu      sync.Mutex
 	current *frame
 }

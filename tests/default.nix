@@ -65,11 +65,46 @@ let
       router =
         node:
         let
+          labCredential = "/run/lab-switch.login";
           dashboard = {
             domain = "${node}.lab.example.org";
             activeDomain = "router.lab.example.org";
             port = 443;
             basicAuthFile = "/run/traefik/test.htpasswd";
+            devices = {
+              core = {
+                kind = "switch";
+                zone = "home";
+                label = "Lab switch";
+                ip = "10.77.1.10";
+                management = "https";
+                poll.credentialFile = labCredential;
+                poll.interval = 5;
+                poll.command = [
+                  (toString (
+                    pkgs.writeShellScript "read-lab-switch" ''
+                      test "$#" -eq 2 && test "$1" = "Lab switch" && test "$2" = "10.77.1.10" || exit 1
+                      test "$(<"$CREDENTIALS_DIRECTORY/login")" = "lab-only" || exit 1
+                      echo '{"version":1,"hostname":"measured-switch","model":"LabSwitch9000","cpu":12,"ports":[{"name":"1","up":true,"speedMbps":1000}]}'
+                    ''
+                  ))
+                  "Lab switch"
+                ];
+              };
+              wireless = {
+                kind = "access-point";
+                zone = "home";
+                parent = "core";
+                port = "8";
+                label = "Lab AP";
+              };
+              printer = {
+                zone = "home";
+                parent = "wireless";
+                label = "Lab printer";
+                inherit (builtins.head site.zones.home.dhcp.reservations) ip mac;
+              };
+            };
           };
           fixture = import ./dashboard.nix {
             inherit pkgs;
@@ -81,6 +116,8 @@ let
             (if pair then ../modules/router.nix else ../.)
           ]
           ++ pkgs.lib.optional pair fixture.guest;
+          # tmpfiles runs before sysinit.target, ahead of the first poll.
+          systemd.tmpfiles.rules = pkgs.lib.optional pair "f ${labCredential} 0400 root root - lab-only";
           services.openssh.ports = [ 2207 ];
           my.router =
             site

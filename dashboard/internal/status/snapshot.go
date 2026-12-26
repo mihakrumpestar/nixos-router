@@ -12,24 +12,31 @@ import (
 // Snapshot is one observation. Missing measurements are null, not zero
 // traffic or a successfully read empty list.
 type Snapshot struct {
-	Node            string         `json:"node"`
-	Mode            string         `json:"mode"`
-	Timestamp       float64        `json:"timestamp"`
-	Uptime          int64          `json:"uptime"`
-	FailureRounds   int            `json:"failureRounds"`
-	RecoverySeconds int            `json:"recoverySeconds"`
-	SelectorSeconds int            `json:"selectorSeconds"`
-	WANFresh        bool           `json:"wanFresh"`
-	Preferred       *string        `json:"preferred"`
-	Subnets         []netip.Prefix `json:"subnets,omitempty"`
-	Paths           []Path         `json:"paths"`
-	Download        string         `json:"download"`
-	Upload          string         `json:"upload"`
-	History         []Sample       `json:"history"`
-	DHCP            DHCP           `json:"dhcp"`
-	DNS             DNS            `json:"dns"`
-	Firewall        Firewall       `json:"firewall"`
-	Inspection      Inspection     `json:"inspection"`
+	Node            string              `json:"node"`
+	Mode            string              `json:"mode"`
+	Timestamp       float64             `json:"timestamp"`
+	Uptime          int64               `json:"uptime"`
+	System          System              `json:"system"`
+	Zones           map[string]Zone     `json:"zones"`
+	Devices         map[string]Device   `json:"devices"`
+	Reports         map[string]Report   `json:"reports,omitempty"`
+	LANMACs         map[string]string   `json:"lanMACs,omitempty"`
+	LANRates        map[string]PortRate `json:"lanRates,omitempty"`
+	Neighbors       []Neighbor          `json:"neighbors"`
+	FailureRounds   int                 `json:"failureRounds"`
+	RecoverySeconds int                 `json:"recoverySeconds"`
+	SelectorSeconds int                 `json:"selectorSeconds"`
+	WANFresh        bool                `json:"wanFresh"`
+	Preferred       *string             `json:"preferred"`
+	Subnets         []netip.Prefix      `json:"subnets,omitempty"`
+	Paths           []Path              `json:"paths"`
+	Download        string              `json:"download"`
+	Upload          string              `json:"upload"`
+	History         []Sample            `json:"history"`
+	DHCP            DHCP                `json:"dhcp"`
+	DNS             DNS                 `json:"dns"`
+	Firewall        Firewall            `json:"firewall"`
+	Inspection      Inspection          `json:"inspection"`
 }
 
 // Publish atomically replaces the status file. There is one writer per node.

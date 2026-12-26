@@ -93,11 +93,20 @@ in
         status = f"{curl} -f {login} {origin}/status.json"
         router.wait_until_succeeds(
             "jq -e '.wanFresh and .dns.active and .firewall.active and "
+            'all(.system.cpu, .system.memory; type == "number" and . >= 0 and . <= 100) and '
+            '(.system.load | type == "string" and length > 0) and '
+            '(.lanRates as $rates | all(.zones | keys[]; $rates[.] | '
+            '(.seconds > 0 and .seconds <= 3) and (.rx >= 0 and .tx >= 0))) and '
+            "(.zones as $zones | any(.neighbors[]?; $zones[.zone].management)) and "
             f"((.dhcp.leases | length) == {len(lease_checks)})' /run/router-dashboard/status.json",
             timeout=timeout,
         )
         snapshot = json.loads(admin.succeed(status))
         assert snapshot["node"] == "${r.node}" and snapshot["preferred"] == primary["name"]
+        zone_fields = ("subnet", "interface", "vip", "vlan", "addresses", "management")
+        assert snapshot["zones"] == {
+            name: {key: zone[key] for key in zone_fields} for name, zone in zones.items()
+        }
         assert snapshot["dns"]["encrypted"]
         assert [f.split()[0] for f in snapshot["dns"]["forwarders"]] == forwarders
         expected = [dict(res, zone=name) for name, z in zones.items() if z["dhcp"]
@@ -118,6 +127,8 @@ in
             timeout=timeout,
         )
         page = admin.succeed(f"{curl} -f {login} {origin}/")
+        assert 'id="topology"' in page
+        assert 'id="map-wires"' in page and 'class="link-window">Live' in page
         assert '/live.js' in page and 'id="download-line" d="M' in page
         assert 'DNS over TLS' in page and "${r.node}" in page
         assert all(res["hostname"] in page for res in expected)
@@ -145,6 +156,7 @@ in
         assert len(updates) >= 2 and 0 < updates[1]["timestamp"] - updates[0]["timestamp"] < 3
         assert all(update["window"] == "5m" for update in updates)
         assert 'id="upload-line" d="M' in updates[1]["html"]
+        assert 'class="link-window">Live' in updates[1]["html"]
         assert all(cidr in updates[1]["html"] for cidr in cidrs)
         assert all(res["hostname"] in updates[1]["html"] for res in expected)
         assert "private-fixture" not in lines

@@ -5,9 +5,12 @@ import (
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/mdlayher/netlink"
 	"golang.org/x/sys/unix"
+
+	"github.com/mihakrumpestar/nixos-router/dashboard/internal/status"
 )
 
 func wireAttrs(t *testing.T, attrs ...netlink.Attribute) []byte {
@@ -19,12 +22,75 @@ func wireAttrs(t *testing.T, attrs ...netlink.Attribute) []byte {
 	return b
 }
 
+func TestLANMACs(t *testing.T) {
+	link := func(index uint32, name string, mac []byte) netlink.Message {
+		header := make([]byte, unix.SizeofIfInfomsg)
+		binary.NativeEndian.PutUint32(header[4:], index)
+		return netlink.Message{Data: append(header, wireAttrs(t,
+			netlink.Attribute{Type: unix.IFLA_ADDRESS, Data: mac},
+			netlink.Attribute{Type: unix.IFLA_IFNAME, Data: []byte(name + "\x00")},
+		)...)}
+	}
+	dump, err := parseLinks([]netlink.Message{
+		link(1, "wan", []byte{2, 0, 0, 0, 0, 1}),
+		link(2, "lan0", []byte{2, 0, 0, 0, 0, 0xab}),
+		link(3, "lan1", make([]byte, 6)),
+	}, map[string]status.Zone{
+		"office": {Interface: "lan0"}, "guest": {Interface: "lan1"}, "other": {Interface: "lan2"},
+	})
+	if err != nil || dump.names[1] != "wan" || dump.names[3] != "lan1" || !maps.Equal(dump.macs, map[string]string{"office": "02:00:00:00:00:ab"}) {
+		t.Fatalf("links = %v, err = %v", dump, err)
+	}
+}
+
+func TestLANRates(t *testing.T) {
+	const base = uint64(1 << 40)
+	sample := func(index uint32, rx, tx uint64) map[string]linkStats {
+		header := make([]byte, unix.SizeofIfInfomsg)
+		binary.NativeEndian.PutUint32(header[4:], index)
+		stats := binary.NativeEndian.AppendUint64(make([]byte, 16), rx)
+		stats = binary.NativeEndian.AppendUint64(stats, tx)
+		attrs := wireAttrs(t, netlink.Attribute{Type: unix.IFLA_STATS64, Data: stats},
+			netlink.Attribute{Type: unix.IFLA_IFNAME, Data: []byte("lan0\x00")})
+		d, err := parseLinks([]netlink.Message{{Data: append(header, attrs...)}}, map[string]status.Zone{"lan": {Interface: "lan0"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return d.stats
+	}
+	var c collector
+	now := time.Now()
+	c.updateLAN(now, sample(3, base, 0))
+	if c.LANRates != nil {
+		t.Fatal("first sample has no rate")
+	}
+	c.updateLAN(now.Add(2*time.Second), sample(3, base+100, 0))
+	r := c.LANRates["lan"]
+	if r.Seconds != 2 || r.RX == nil || *r.RX != 400 || r.TX == nil || *r.TX != 0 {
+		t.Fatalf("LAN rate: %+v", r)
+	}
+	for i, stats := range []map[string]linkStats{sample(3, 10, 30), sample(4, 20, 40), nil, sample(4, 100, 200)} {
+		c.updateLAN(now.Add(time.Duration(i+3)*time.Second), stats)
+		if c.LANRates != nil {
+			t.Fatalf("bad baseline at step %d", i)
+		}
+	}
+	c.updateLAN(now.Add(10*time.Second), sample(4, 110, 220))
+	if c.LANRates != nil {
+		t.Fatal("averaged over sampling gap")
+	}
+}
+
 func TestCakeQueues(t *testing.T) {
 	link := make([]byte, unix.SizeofIfInfomsg)
 	binary.NativeEndian.PutUint32(link[4:], 27)
-	links := []netlink.Message{{Data: append(link, wireAttrs(t,
+	dump, err := parseLinks([]netlink.Message{{Data: append(link, wireAttrs(t,
 		netlink.Attribute{Type: unix.IFLA_IFNAME, Data: []byte("lan0\x00")},
-	)...)}}
+	)...)}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	links := dump.names
 	qdisc := func(kind string, parent uint32, options []byte) netlink.Message {
 		header := make([]byte, 20)
 		binary.NativeEndian.PutUint32(header[4:], 27)

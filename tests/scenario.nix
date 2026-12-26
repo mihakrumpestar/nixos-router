@@ -258,6 +258,62 @@ in
           start_dashboard(standby, "edge-east")
           check_active_dashboard("edge-west")
 
+      with subtest("only live viewers activate the isolated device reader"):
+          marker = "/run/router-viewers/active"
+          unit = "router-poll-core"
+          for node in routers:
+              node.wait_for_unit(f"{unit}.path", timeout=timeout)
+              node.succeed(f"test ! -e {marker}", f"test ! -e /run/{unit}/report.json")
+              node.fail(f"systemctl is-active --quiet {unit}.service")
+
+          def open_stream(number):
+              client.succeed(
+                  f"systemd-run --unit=viewer-{number} curl -4NfsS --max-time 60 "
+                  f"--cacert /run/edge-west-ca.pem ${auth.login} -o /run/events-{number} "
+                  f"--resolve router.lab.example.org:443:{gateway} https://router.lab.example.org/events "
+              )
+              client.wait_until_succeeds(f"grep -q '^data: ' /run/events-{number}", timeout=timeout)
+
+          open_stream(1)
+          primary.wait_until_succeeds(
+              """jq -e '.reports.core.model == "LabSwitch9000"' /run/router-dashboard/status.json""",
+              timeout=timeout,
+          )
+          primary.succeed(f"test -f {marker}")
+          standby.succeed(f"test ! -e {marker}")
+          pid_cmd = f"systemctl show -p MainPID --value {unit}.service"
+          worker = primary.succeed(pid_cmd).strip()
+          assert int(worker) > 0
+          observed = "jq -r '.reports.core.observed' /run/router-dashboard/status.json"
+          before = int(primary.succeed(observed))
+          open_stream(2)
+          primary.wait_until_succeeds(f"test $({observed}) -gt {before}", timeout=timeout)
+          client.succeed("systemctl stop viewer-1")
+          before = int(primary.succeed(observed))
+          primary.wait_until_succeeds(f"test $({observed}) -gt {before}", timeout=timeout)
+          assert primary.succeed(pid_cmd).strip() == worker
+          client.succeed("systemctl stop viewer-2")
+          primary.wait_until_succeeds(f"test ! -e {marker} && test $({pid_cmd}) = 0", timeout=timeout)
+          primary.succeed(f"systemctl is-active --quiet {unit}.path")
+          before = int(primary.succeed(observed))
+          open_stream(3)
+          primary.wait_until_succeeds(f"test $({observed}) -gt {before}", timeout=timeout)
+          client.succeed("systemctl stop viewer-3")
+
+      with subtest("the topology shows declared infrastructure, the reserved printer and a live lease"):
+          client.wait_until_succeeds(
+              f"curl -4fsS --max-time 4 --cacert /run/edge-west-ca.pem ${auth.login} "
+              f"--resolve router.lab.example.org:443:{gateway} https://router.lab.example.org/ "
+              f"-o /run/dashboard.html && grep -Fq '{client_ip}/24' /run/dashboard.html",
+              timeout=timeout,
+          )
+          page = client.succeed("cat /run/dashboard.html")
+          assert 'id="topology"' in page
+          topology = page.split('id="topology"', 1)[1].split("</section>", 1)[0]
+          assert all(label in topology for label in ("Lab switch", "Lab AP", "Lab printer"))
+          assert "LabSwitch9000" in topology
+          assert home["dhcp"]["reservations"][0]["ip"] in topology and client_ip in topology
+
       with subtest("the owner reconciles a lost forwarding readiness marker"):
           primary.succeed("rm /run/router-ha/ready")
           primary.wait_until_succeeds(

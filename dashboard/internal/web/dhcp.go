@@ -9,7 +9,8 @@ import (
 type dhcpView struct {
 	Enabled, Active bool
 	Reservations    []reservation
-	Leases          []lease
+	Leases          []lease // Active only, also used by the network map.
+	Rows            []lease // Active first, then recent history.
 }
 
 type reservation struct {
@@ -20,6 +21,8 @@ type reservation struct {
 type lease struct {
 	status.Lease
 	Static bool
+	Reason string
+	Ended  int64
 }
 
 // Match both IP and MAC. Hostname fallback and lease state belong to the
@@ -35,20 +38,32 @@ func classify(d status.DHCP, now int64) dhcpView {
 		view.Reservations[i].Reservation = r
 		byIP[r.IP] = &view.Reservations[i]
 	}
-	if d.Leases == nil {
+	if d.Leases == nil && d.Past == nil {
 		return view // Unavailable, distinct from an empty list.
 	}
-	view.Leases = make([]lease, len(d.Leases))
-	for i, l := range d.Leases {
+	view.Rows = make([]lease, 0, len(d.Leases)+len(d.Past))
+	classifyLease := func(l status.Lease) lease {
 		r := byIP[l.IP]
 		matched := r != nil && strings.EqualFold(r.MAC, l.MAC)
-		if matched {
-			r.Leased = l.Expires > now
-			if l.Hostname == "" {
-				l.Hostname = r.Hostname
-			}
+		if matched && l.Hostname == "" {
+			l.Hostname = r.Hostname
 		}
-		view.Leases[i] = lease{Lease: l, Static: matched}
+		return lease{Lease: l, Static: matched}
+	}
+	for _, l := range d.Leases {
+		row := classifyLease(l)
+		if row.Static && l.Expires > now {
+			byIP[l.IP].Leased = true
+		}
+		view.Rows = append(view.Rows, row)
+	}
+	if d.Leases != nil {
+		view.Leases = view.Rows
+	}
+	for _, l := range d.Past {
+		row := classifyLease(l.Lease)
+		row.Reason, row.Ended = l.Reason, l.Ended
+		view.Rows = append(view.Rows, row)
 	}
 	return view
 }

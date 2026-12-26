@@ -21,7 +21,11 @@ type collector struct {
 	LANInterfaces []string `json:"lanInterfaces"`
 	leases        leaseReader
 	alerts        alertReader
+	reportFiles   map[string]*reportFile
 	history       history
+	lastCPU       *cpuTicks
+	lastLinks     time.Time
+	linkStats     map[string]linkStats
 }
 
 // Run reads the configuration once and publishes a snapshot every second.
@@ -178,6 +182,11 @@ func (c *collector) sample(bus *dbus.Conn) error {
 		return fmt.Errorf("read system uptime: %w", err)
 	}
 	c.Uptime = uptime.Sec
+	c.System = status.System{
+		CPU:    c.cpuUsage(readProc("/proc/stat")),
+		Memory: memoryUsage(readProc("/proc/meminfo")),
+		Load:   loadAverage(readProc("/proc/loadavg")),
+	}
 	c.updateWAN(probe, active["router-wan.service"], uptime.Nano()/1e7)
 	counters, err := readCounters()
 	if err != nil {
@@ -186,14 +195,19 @@ func (c *collector) sample(bus *dbus.Conn) error {
 	c.Timestamp = float64(time.Now().UnixMilli()) / 1000
 	c.updateCounters(counters)
 	c.history.update(&c.Snapshot)
-	queues, err := readQueues()
-	if err != nil {
-		queues = nil
+	var queues []queue
+	links, err := readLinks(c.Zones)
+	c.updateLAN(time.Now(), links.stats)
+	c.Neighbors, c.LANMACs = nil, links.macs
+	if err == nil {
+		queues, _ = readQueues(links.names)
+		c.Neighbors, _ = readNeighbors(links.names, c.Zones)
 	}
 	c.updateQueues(queues)
+	c.updateReports("/run", int64(c.Timestamp))
 	// A missing observation is distinct from a successful empty read.
 	if c.DHCP.Enabled {
-		c.DHCP.Leases, _ = c.leases.read("/var/lib/kea/dhcp4.leases", int64(c.Timestamp))
+		c.DHCP.Leases, c.DHCP.Past, _ = c.leases.read("/var/lib/kea/dhcp4.leases", int64(c.Timestamp))
 	}
 	if c.Inspection.Mode != "off" {
 		c.Inspection.Alerts, _ = c.alerts.read("/var/log/suricata/eve.json")

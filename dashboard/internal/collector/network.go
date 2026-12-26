@@ -3,10 +3,13 @@ package collector
 import (
 	"encoding/binary"
 	"errors"
+	"net"
 	"time"
 
 	"github.com/mdlayher/netlink"
 	"golang.org/x/sys/unix"
+
+	"github.com/mihakrumpestar/nixos-router/dashboard/internal/status"
 )
 
 func netlinkDump(protocol int, typ netlink.HeaderType, data []byte) ([]netlink.Message, error) {
@@ -126,35 +129,104 @@ const (
 	cakeIngress    = 15
 )
 
-func readQueues() ([]queue, error) {
+func validMAC(mac net.HardwareAddr) bool {
+	return len(mac) == 6 && mac[0]&1 == 0 && [6]byte(mac) != [6]byte{}
+}
+
+type linkStats struct {
+	index  uint32
+	rx, tx uint64
+}
+
+type linkDump struct {
+	names map[uint32]string
+	macs  map[string]string
+	stats map[string]linkStats
+}
+
+func readLinks(zones map[string]status.Zone) (linkDump, error) {
 	links, err := netlinkDump(unix.NETLINK_ROUTE, unix.RTM_GETLINK, make([]byte, unix.SizeofIfInfomsg))
 	if err != nil {
-		return nil, err
+		return linkDump{}, err
 	}
+	return parseLinks(links, zones)
+}
+
+func parseLinks(links []netlink.Message, zones map[string]status.Zone) (linkDump, error) {
+	result := linkDump{make(map[uint32]string), make(map[string]string), make(map[string]linkStats)}
+	interfaces := make(map[string]string)
+	for id, zone := range zones {
+		interfaces[zone.Interface] = id
+	}
+	for _, m := range links {
+		if len(m.Data) < unix.SizeofIfInfomsg {
+			return linkDump{}, errors.New("short link header")
+		}
+		index := binary.NativeEndian.Uint32(m.Data[4:])
+		var mac net.HardwareAddr
+		var stats []byte
+		err := decodeAttrs(m.Data[unix.SizeofIfInfomsg:], binary.NativeEndian, func(a *netlink.AttributeDecoder) {
+			switch a.Type() {
+			case unix.IFLA_IFNAME:
+				result.names[index] = a.String()
+			case unix.IFLA_ADDRESS:
+				mac = a.Bytes()
+			case unix.IFLA_STATS64:
+				stats = a.Bytes()
+			}
+		})
+		if err != nil {
+			return linkDump{}, err
+		}
+		id, ok := interfaces[result.names[index]]
+		if !ok || result.names[index] == "" {
+			continue
+		}
+		if validMAC(mac) {
+			result.macs[id] = mac.String()
+		}
+		// Linux rtnl_link_stats64 starts with RX/TX packets, then RX/TX
+		// bytes. Missing or short statistics must not turn into idle traffic.
+		if len(stats) >= 32 {
+			result.stats[id] = linkStats{index, binary.NativeEndian.Uint64(stats[16:]), binary.NativeEndian.Uint64(stats[24:])}
+		}
+	}
+	return result, nil
+}
+
+// Keep LAN interface totals separate from forwarded WAN path counters.
+// Neither measures the traffic of an individual downstream client.
+func (c *collector) updateLAN(now time.Time, stats map[string]linkStats) {
+	seconds := now.Sub(c.lastLinks).Seconds()
+	c.LANRates = nil
+	if seconds > 0 && seconds <= 3 {
+		for id, current := range stats {
+			prev, ok := c.linkStats[id]
+			if !ok || prev.index != current.index || current.rx < prev.rx || current.tx < prev.tx {
+				continue
+			}
+			if c.LANRates == nil {
+				c.LANRates = make(map[string]status.PortRate)
+			}
+			c.LANRates[id] = status.PortRate{
+				RX:      new(float64(current.rx-prev.rx) * 8 / seconds),
+				TX:      new(float64(current.tx-prev.tx) * 8 / seconds),
+				Seconds: seconds,
+			}
+		}
+	}
+	c.lastLinks, c.linkStats = now, stats
+}
+
+func readQueues(names map[uint32]string) ([]queue, error) {
 	qdiscs, err := netlinkDump(unix.NETLINK_ROUTE, unix.RTM_GETQDISC, make([]byte, tcmsgSize))
 	if err != nil {
 		return nil, err
 	}
-	return parseQueues(links, qdiscs)
+	return parseQueues(names, qdiscs)
 }
 
-func parseQueues(links, qdiscs []netlink.Message) ([]queue, error) {
-	names := make(map[uint32]string)
-	for _, m := range links {
-		if len(m.Data) < unix.SizeofIfInfomsg {
-			return nil, errors.New("short link header")
-		}
-		index := binary.NativeEndian.Uint32(m.Data[4:])
-		err := decodeAttrs(m.Data[unix.SizeofIfInfomsg:], binary.NativeEndian, func(a *netlink.AttributeDecoder) {
-			if a.Type() == unix.IFLA_IFNAME {
-				names[index] = a.String()
-			}
-		})
-		if err != nil {
-			return nil, err
-		}
-	}
-
+func parseQueues(names map[uint32]string, qdiscs []netlink.Message) ([]queue, error) {
 	queues := make([]queue, 0)
 	for _, m := range qdiscs {
 		if len(m.Data) < tcmsgSize {

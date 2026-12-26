@@ -24,16 +24,20 @@ var dashboard = template.Must(template.New("page").Funcs(template.FuncMap{
 	"health":    health,
 	"cake":      cake,
 	"service":   service,
+	"portState": portState,
 }).Parse(page))
 
 // A frame shares these derived values across chart ranges and HTTP clients.
 type dashboardView struct {
 	status.Snapshot
-	DHCP dhcpView
+	DHCP     dhcpView
+	Topology topology
 }
 
 func newView(s status.Snapshot) *dashboardView {
-	return &dashboardView{Snapshot: s, DHCP: classify(s.DHCP, int64(s.Timestamp))}
+	v := &dashboardView{Snapshot: s, DHCP: classify(s.DHCP, int64(s.Timestamp))}
+	v.Topology = v.topology()
+	return v
 }
 
 func (s *dashboardView) render(name string, w chartWindow) ([]byte, error) {

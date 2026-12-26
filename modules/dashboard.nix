@@ -26,6 +26,28 @@ let
   backend = "127.0.0.1:9187";
   dashboard = lib.getExe (pkgs.callPackage ../dashboard/package.nix { });
   dhcpZones = lib.filterAttrs (_: z: z.dhcp != null) r.zones;
+  devices = builtins.attrValues ui.devices;
+  uniqueInZone =
+    field:
+    lib.allUnique (
+      map (d: "${d.zone}/${d.${field}}") (builtins.filter (d: d.${field} != null) devices)
+    );
+  # A bounded walk rejects cycles as well as excessively deep trees.
+  validBranch =
+    remaining: device:
+    let
+      parent = ui.devices.${device.parent} or null;
+    in
+    remaining > 0
+    && (
+      device.parent == null
+      || (
+        parent != null
+        && parent.zone == device.zone
+        && parent.kind != "device"
+        && validBranch (remaining - 1) parent
+      )
+    );
   snapshotConfig = pkgs.writeText "router-dashboard.json" (
     builtins.toJSON {
       inherit (r)
@@ -36,6 +58,23 @@ let
         selectorSeconds
         lanInterfaces
         ;
+      devices = lib.mapAttrs (
+        _: device:
+        removeAttrs device [ "poll" ]
+        // {
+          interval = if device.poll == null then 0 else device.poll.interval;
+        }
+      ) ui.devices;
+      zones = lib.mapAttrs (_: z: {
+        inherit (z)
+          subnet
+          interface
+          vip
+          vlan
+          addresses
+          management
+          ;
+      }) r.zones;
       subnets = map (s: s.subnet) (
         builtins.attrValues r.zones ++ r.paths ++ lib.optional (r.sync != null) r.sync
       );
@@ -83,6 +122,18 @@ in
       {
         assertion = ui.activeDomain != ui.domain;
         message = "router: active and per-node dashboards need distinct names.";
+      }
+      {
+        assertion = uniqueInZone "ip" && uniqueInZone "mac";
+        message = "router: dashboard device IPs and MACs must be unique within each zone.";
+      }
+      {
+        assertion = builtins.all (d: d.ip != null || (d.poll == null && d.management == null)) devices;
+        message = "router: dashboard polling and management links require a device IPv4 address.";
+      }
+      {
+        assertion = builtins.all (validBranch 16) devices;
+        message = "router: dashboard parents must be switches, routers or access points in the same zone, with no cycles and at most 16 levels.";
       }
     ];
     # A specific local record wins even beneath a split-DNS redirect.
@@ -177,6 +228,8 @@ in
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
         ExecStart = "${dashboard} serve ${backend}";
+        RuntimeDirectory = lib.mkIf (builtins.any (d: d.poll != null) devices) "router-viewers";
+        RuntimeDirectoryMode = "0750";
         Restart = "on-failure";
         DynamicUser = true;
         Group = "router-dashboard";
