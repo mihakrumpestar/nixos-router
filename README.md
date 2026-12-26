@@ -98,7 +98,7 @@ If both links fail, local DNS, DHCP and management stay available. The first wor
 - [Firewall](modules/firewall.nix): nftables blocks traffic between zones unless `permits` allows it. Each `portForwards` entry names the uplink to use for replies.
 - [DHCP and DNS](modules/services.nix): Kea handles leases and reservations. Unbound serves local records, split DNS and blocklists with exceptions. It uses DNS over TLS upstream and plain DNS on the LAN.
 - [Traffic shaping](modules/sqm.nix): Set `sqm` per uplink to limit bufferbloat with CAKE. Leave it unset on LTE to shape only fiber.
-- [Inspection](modules/inspection.nix): Suricata defaults to `off`. Use `alert` to observe traffic or `block` with `rulesFile` and `inspectSids` to drop selected matches. If Suricata stops, nftables still enforces the firewall rules.
+- [Inspection](modules/inspection.nix): Suricata defaults to `off`. Use `alert` to observe traffic. For `block`, set `rulesFile = "protocol-events";` for the bundled signatures or supply a reviewed rules file, then list the SIDs to drop in `inspectSids`. If Suricata stops, nftables still enforces the firewall rules.
 
 ### Dashboard
 

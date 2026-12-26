@@ -4,12 +4,9 @@ Declare the devices the router may contact, not the cabling. Each plugin reads o
 
 ## Use a bundled reader
 
-Add a module like this to the `modules` list in the [flake example](README.md#flake-setup), where `nixos-router` is the flake input. Adapt the addresses, zone and runtime paths. Omit the AP until you have verified its certificate.
+Add a module like this to the `modules` list in the [flake example](README.md#flake-setup). Adapt the addresses, zone and runtime paths. Omit the AP until you have verified its certificate.
 
 ```nix
-let
-  reader = "${nixos-router.packages.x86_64-linux.router-dashboard}/bin/router-device";
-in
 {
   my.router.dashboard.devices = {
     core = {
@@ -17,7 +14,7 @@ in
       zone = "lan";
       ip = "192.0.2.2";
       poll = {
-        command = [ reader "lg-swtg124as" ];
+        driver = [ "lg-swtg124as" ];
         credentialFile = "/run/secrets/switch-login";
         interval = 15;
       };
@@ -28,7 +25,7 @@ in
       ip = "192.0.2.3";
       management = "https";
       poll = {
-        command = [ reader "nwa50ax-pro" "<verified-sha256-hex>" ];
+        driver = [ "nwa50ax-pro" "<verified-sha256-hex>" ];
         credentialFile = "/run/secrets/ap-login";
         interval = 5;
       };
@@ -37,7 +34,9 @@ in
 }
 ```
 
-Provide each login as a root-only runtime file with the username on line one and password on line two. Use a monitoring account where possible. Never put passwords in Nix values, arguments or reports. `management` is optional: `http` or `https` adds a link to the device's own login page, not a proxy or a way to change settings from the dashboard.
+For each polled device, set either `poll.driver` for a bundled reader or `poll.command` for an external plugin, never both. The module supplies the binaries. To override `my.router.dashboard.package`, provide one package containing both `bin/router-dashboard` and `bin/router-device`.
+
+Bundled readers require `poll.credentialFile`. Provide each login as a root-only runtime file with the username on line one and password on line two. Use a monitoring account where possible. Never put passwords in Nix values, arguments or reports. `management` is optional: `http` or `https` adds a link to the device's own login page, not a proxy or a way to change settings from the dashboard.
 
 - **LG-SWTG124AS** (tested on V1.9): reads identity, firmware, link speed, packet and error counters, VLAN membership, aggregation groups and dynamic MAC entries. The console sends credentials over **unencrypted HTTP**. Use only on a trusted management network. Logging in may interrupt a manual admin session. This firmware doesn't expose CPU, memory or byte counts on the monitored pages.
 - **Zyxel NWA50AX PRO** (tested on standalone V7.12): reads hostname, firmware, CPU, memory, uptime, management VLAN, Ethernet and radio traffic, and associated stations. Supply the verified SHA-256 digest of the DER leaf certificate as 64 lowercase hex characters, without colons. A certificate change stops polling until you verify and replace the pin.

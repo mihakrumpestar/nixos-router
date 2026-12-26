@@ -332,12 +332,14 @@ let
     };
 in
 {
-  router-preflight = pkgs.runCommand "router-preflight" { nativeBuildInputs = [ pkgs.jq ]; } ''
-    cp ${../modules/wan.sh} wan.sh
-    cp ${../modules/test-wan.sh} test-wan.sh
-    bash test-wan.sh
-    touch "$out"
-  '';
+  router-preflight =
+    assert import ./polling.nix { inherit pkgs; };
+    pkgs.runCommand "router-preflight" { nativeBuildInputs = [ pkgs.jq ]; } ''
+      cp ${../modules/wan.sh} wan.sh
+      cp ${../modules/test-wan.sh} test-wan.sh
+      bash test-wan.sh
+      touch "$out"
+    '';
   router-solo = test { };
   router-pair = test { pair = true; };
   router-inspection = test { inspection = true; };

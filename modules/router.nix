@@ -102,23 +102,48 @@ let
     max:
     types.strMatching "[^[:space:][:cntrl:]]([^[:cntrl:]]{0,${toString (max - 2)}}[^[:space:][:cntrl:]])?";
   noTraversal = path: builtins.match ".*/[.][.]?(/.*)?" path == null;
+  validDriver =
+    args:
+    args == [ "lg-swtg124as" ]
+    || (
+      builtins.length args == 2
+      && builtins.head args == "nwa50ax-pro"
+      && builtins.match "[0-9a-f]{64}" (builtins.elemAt args 1) != null
+    );
+  validExecutable =
+    exe:
+    builtins.match "${builtins.storeDir}/[0-9abcdfghijklmnpqrsvwxyz]{32}-[a-zA-Z0-9+._?=-]+(/[^/[:cntrl:]]+)*" exe
+    != null
+    && noTraversal exe;
+  validatePoll =
+    poll:
+    if poll == null then
+      null
+    else
+      assert lib.assertMsg (
+        (poll.driver != null) != (poll.command != null)
+      ) "router: specify exactly one of poll.driver and poll.command.";
+      assert lib.assertMsg (poll.driver == null || validDriver poll.driver)
+        "router: poll.driver requires lg-swtg124as alone or nwa50ax-pro with a lowercase SHA-256 certificate pin.";
+      assert lib.assertMsg (
+        poll.driver == null || poll.credentialFile != null
+      ) "router: bundled drivers require poll.credentialFile.";
+      assert lib.assertMsg (
+        poll.command == null || validExecutable (builtins.head poll.command)
+      ) "router: a poll command must start with an absolute Nix store executable.";
+      poll;
   devicePoll = types.submodule {
     options = {
+      driver = mkOption {
+        type = types.nullOr (types.nonEmptyListOf types.str);
+        default = null;
+        description = "Bundled driver name and non-secret arguments, instead of command.";
+      };
       command = mkOption {
-        type = types.nonEmptyListOf types.str;
-        apply =
-          command:
-          let
-            exe = builtins.head command;
-          in
-          assert lib.assertMsg (
-            builtins.match "${builtins.storeDir}/[0-9abcdfghijklmnpqrsvwxyz]{32}-[a-zA-Z0-9+._?=-]+(/[^/[:cntrl:]]+)*" exe
-            != null
-            && noTraversal exe
-          ) "router: a poll command must start with an absolute Nix store executable.";
-          command;
+        type = types.nullOr (types.nonEmptyListOf types.str);
+        default = null;
         description = ''
-          Read-only provider executable and non-secret arguments. The device IPv4
+          External provider executable and non-secret arguments. The device IPv4
           address is appended. Print one JSON report to stdout on success.
         '';
       };
@@ -156,7 +181,12 @@ let
           "https"
         ]
       )) null;
-      poll = defaulted (types.nullOr devicePoll) null;
+      poll = mkOption {
+        type = types.nullOr devicePoll;
+        default = null;
+        apply = validatePoll;
+        description = "Read-only telemetry from a bundled driver or an external command.";
+      };
     };
   };
 in
@@ -266,6 +296,12 @@ in
     dashboard = defaulted (types.nullOr (
       types.submodule {
         options = {
+          package = mkOption {
+            type = types.package;
+            default = pkgs.callPackage ../dashboard/package.nix { };
+            defaultText = "The bundled router dashboard package";
+            description = "Package providing both router-dashboard and router-device.";
+          };
           domain = mkOption {
             type = types.strMatching domain;
             description = "Private dashboard name. Configure its DNS-01 provider with security.acme.certs.<domain>.";
@@ -341,7 +377,14 @@ in
       "alert"
       "block"
     ]) "off";
-    rulesFile = defaulted (types.nullOr types.path) null;
+    rulesFile = mkOption {
+      type = types.nullOr (types.either (types.enum [ "protocol-events" ]) types.path);
+      default = null;
+      description = ''
+        Reviewed Suricata rules file or "protocol-events" for the pinned engine's
+        bundled protocol signatures. Block mode requires an explicit selection.
+      '';
+    };
     inspectSids = defaulted (types.listOf types.ints.positive) [ ];
     # Explicit, directional exceptions. Return traffic uses connection state.
     permits = defaulted (types.listOf (

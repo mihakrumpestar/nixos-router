@@ -24,7 +24,7 @@ let
   listen = endpoint: "${endpoint.address}:${toString ui.port}";
   cert = config.security.acme.certs.${ui.domain};
   backend = "127.0.0.1:9187";
-  dashboard = lib.getExe (pkgs.callPackage ../dashboard/package.nix { });
+  dashboard = lib.getExe' ui.package "router-dashboard";
   dhcpZones = lib.filterAttrs (_: z: z.dhcp != null) r.zones;
   devices = builtins.attrValues ui.devices;
   uniqueInZone =

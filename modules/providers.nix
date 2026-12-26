@@ -1,12 +1,11 @@
 {
   config,
   lib,
-  pkgs,
   ...
 }:
 let
   ui = config.my.router.dashboard;
-  reader = "${pkgs.callPackage ../dashboard/package.nix { }}/bin/router-device";
+  reader = lib.getExe' ui.package "router-device";
   marker = "/run/router-viewers/active";
   devices = if ui == null then { } else ui.devices;
   pollers = lib.mapAttrs' (id: device: lib.nameValuePair "router-poll-${id}" device) (
@@ -33,13 +32,14 @@ in
     let
       inherit (device) ip poll;
       inherit (poll) credentialFile;
+      command = if poll.driver != null then [ reader ] ++ poll.driver else poll.command;
     in
     {
       description = "Read dashboard telemetry for ${name}";
       wants = [ "network-online.target" ];
       after = [ "network-online.target" ];
       script = ''
-        exec ${reader} watch ${marker} ${toString poll.interval} ${lib.escapeShellArgs (poll.command ++ [ ip ])}
+        exec ${reader} watch ${marker} ${toString poll.interval} ${lib.escapeShellArgs (command ++ [ ip ])}
       '';
       serviceConfig = {
         TimeoutStopSec = "5s";

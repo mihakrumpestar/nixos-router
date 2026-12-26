@@ -9,7 +9,11 @@ let
   enabled = r.inspection != "off";
   blocking = r.inspection == "block";
   approved = if blocking then r.inspectSids else [ ];
-  baseline = pkgs.callPackage ./protocol-events.nix { };
+  rulesFile =
+    if r.rulesFile == null || r.rulesFile == "protocol-events" then
+      pkgs.callPackage ./protocol-events.nix { }
+    else
+      r.rulesFile;
   home = lib.concatMapStringsSep "," (zone: zone.subnet) (builtins.attrValues r.zones);
   settings = pkgs.writeText "router-suricata.yaml" ''
     %YAML 1.1
@@ -58,7 +62,7 @@ let
     pkgs.runCommand "router-suricata.rules"
       {
         LC_ALL = "C.UTF-8";
-        rulesFile = if r.rulesFile == null then baseline else r.rulesFile;
+        inherit rulesFile;
       }
       ''
         ${pkgs.gawk}/bin/gawk -v approved="${toString approved}" -f ${./inspection.awk} "$rulesFile" > "$out"
@@ -69,11 +73,8 @@ in
   assertions = [
     {
       assertion =
-        if r.rulesFile == null then
-          !blocking
-        else
-          builtins.isPath r.rulesFile || lib.isStorePath r.rulesFile;
-      message = "Blocking requires an explicit, immutable, reviewed rulesFile (Nix path or store file).";
+        if r.rulesFile == null then !blocking else builtins.isPath rulesFile || lib.isStorePath rulesFile;
+      message = "Blocking requires an explicit, reviewed rulesFile (protocol-events, Nix path or store file).";
     }
     {
       assertion = blocking == (r.inspectSids != [ ]);
