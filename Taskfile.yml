@@ -1,0 +1,41 @@
+version: "3"
+
+tasks:
+  ci:
+    desc: Run all checks that do not require KVM
+    cmds:
+      - task: secrets
+      - task: lint
+      - task: test
+      - nix build --no-link .#checks.x86_64-linux.router-preflight
+
+  secrets:
+    desc: Scan staged changes, the working tree and Git history
+    cmds:
+      - gitleaks git --staged --redact --no-banner
+      - gitleaks dir --config .gitleaks-dir.toml --redact --no-banner .
+      - gitleaks git --redact --no-banner --log-opts=--all
+
+  lint:
+    desc: Check formatting and lint the router and dashboard
+    cmds:
+      - git ls-files -z --cached --others --exclude-standard -- '*.nix' | xargs -0 nixfmt --check
+      - deadnix --fail .
+      - statix check .
+      - shellcheck -P SCRIPTDIR modules/*.sh
+      - actionlint .github/workflows/*.yml
+      - oxlint --deny-warnings dashboard/internal/web/static/*.js
+      - |
+        files=$(gofmt -l dashboard)
+        if [ -n "$files" ]; then
+          echo "Run gofmt on these files:" >&2
+          echo "$files" >&2
+          exit 1
+        fi
+      - cd dashboard && go vet -mod=readonly ./...
+
+  test:
+    desc: Run dashboard and device reader tests with the race detector
+    dir: dashboard
+    cmds:
+      - CGO_ENABLED=1 go test -mod=readonly -race -count=1 ./...

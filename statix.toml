@@ -1,0 +1,2 @@
+# Keep related NixOS option paths beside the services they configure.
+disabled = ["repeated_keys"]

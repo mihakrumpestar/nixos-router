@@ -142,14 +142,17 @@ Keep console access available when changing network settings remotely. A deploym
 
 ## Testing
 
-Run the project's checks from the `nixos-router` checkout:
+From the `nixos-router` checkout, run the same checks as CI on `x86_64-linux`:
 
 ```sh
-nix flake check
-nix build .#router-dashboard
+devenv shell -- task ci
 ```
 
-The [checks](tests/default.nix) run on `x86_64-linux` with KVM. Isolated VMs simulate both providers and test routing, firewall rules, inspection and failover. No modem is required.
+Entering `devenv shell` installs `task ci` as the pre-commit hook. The [Taskfile](Taskfile.yml) scans staged changes, the working tree and Git history, runs linting and Go race tests, and checks the WAN controller and polling configuration.
+
+Use a full clone for the history scan. Keep credentials outside the checkout: Nix copies flake sources into the store before running checks.
+
+Run `nix flake check` with KVM for the full [VM suite](tests/default.nix). Isolated VMs simulate both providers and test routing, firewall rules, inspection and failover. No modem is required. Build the dashboard alone with `nix build .#router-dashboard`.
 
 **Router HA is experimental.** The [pair tests](tests/scenario.nix) exercise Keepalived, conntrackd and Kea hot standby, including takeover of an idle NAT connection. The [public module](default.nix) rejects HA until we can prevent two routers from becoming active during a partition and safely recover DHCP with only one client requesting a lease.
 

@@ -1,0 +1,45 @@
+name: CI
+
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+        with:
+          enable_kvm: false
+
+      - name: Cache Nix store for devenv and preflight
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          primary-key: nix-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('flake.lock', 'devenv.lock', 'devenv.yaml', 'devenv.nix') }}
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Cache Go modules and compiled packages
+        uses: nix-community/cache-nix-action@7df957e333c1e5da7721f60227dbba6d06080569 # v7.0.2
+        with:
+          nix: false
+          paths: ${{ runner.temp }}/go-cache
+          primary-key: go-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('devenv.lock', 'devenv.nix', 'dashboard/go.mod', 'dashboard/go.sum') }}
+          restore-prefixes-first-match: go-${{ runner.os }}-${{ runner.arch }}-
+          save: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+
+      - name: Scan Git history and run quality and preflight checks
+        env:
+          GOCACHE: ${{ runner.temp }}/go-cache/build
+          GOMODCACHE: ${{ runner.temp }}/go-cache/mod
+        run: nix shell --inputs-from . nixpkgs#devenv -c devenv shell -- task ci

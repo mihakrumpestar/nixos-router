@@ -1,3 +1,6 @@
 /result
 /result-*
 /dashboard/router-dashboard
+/dashboard/router-device
+/.devenv/
+/.pre-commit-config.yaml

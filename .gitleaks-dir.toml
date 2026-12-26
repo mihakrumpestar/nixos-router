@@ -1,0 +1,6 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Prek keeps patches from earlier partial commits, even after the working tree is clean."
+paths = ['''^\.devenv/state/prek/patches/[^/]+\.patch$''']
